@@ -7,6 +7,19 @@
 		"fd": "dist/cli.js"
 	},
 	"files": ["dist", "README.md", "LICENSE"],
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/Alexeino/forge-dispatch.git"
+	},
+	"homepage": "https://github.com/Alexeino/forge-dispatch#readme",
+	"bugs": {
+		"url": "https://github.com/Alexeino/forge-dispatch/issues"
+	},
+	"author": "Manish <ms8750122327@gmail.com>",
+	"keywords": ["claude-code", "vscode", "agentforge", "subagents", "cli"],
+	"engines": {
+		"node": ">=18"
+	},
 	"scripts": {
 		"dev": "tsx src/cli.ts",
 		"build": "tsc",
