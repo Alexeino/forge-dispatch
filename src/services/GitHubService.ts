@@ -62,9 +62,15 @@ function commentMarker(kind: "general" | "finding", key: string): string {
 }
 
 export class GitHubService {
-	async checkAuth(cwd: string): Promise<{ ok: boolean; message: string }> {
+	async checkAuth(
+		cwd: string,
+	): Promise<{ ok: boolean; installed: boolean; message: string }> {
 		const result = await runCommand("gh", ["auth", "status"], { cwd });
-		return { ok: result.ok, message: result.stderr || result.stdout };
+		return {
+			ok: result.ok,
+			installed: result.exitCode !== null,
+			message: result.stderr || result.stdout,
+		};
 	}
 
 	async getCurrentBranch(
@@ -282,8 +288,8 @@ export class GitHubService {
 		prNumber: number,
 		commitId: string,
 		finding: Finding,
+		markerKey: string,
 	): Promise<{ ok: boolean; message: string }> {
-		const markerKey = `${finding.path}:${finding.line}:${finding.body}`;
 		const marker = commentMarker("finding", markerKey);
 		const fullBody = `${finding.body}\n\n${marker}`;
 
@@ -323,8 +329,8 @@ export class GitHubService {
 		repo: string,
 		prNumber: number,
 		finding: Finding,
+		markerKey: string,
 	): Promise<{ ok: boolean; message: string }> {
-		const markerKey = `${finding.path}:${finding.line}:${finding.body}`;
 		return this.upsertGeneralComment(
 			cwd,
 			owner,

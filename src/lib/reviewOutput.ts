@@ -1,4 +1,10 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import path from "node:path";
 import chalk from "chalk";
 
@@ -58,4 +64,13 @@ export function ensureGitignored(cwd: string): void {
 export function writeReviewFile(filePath: string, text: string): void {
 	mkdirSync(path.dirname(filePath), { recursive: true });
 	writeFileSync(filePath, text);
+}
+
+export function buildFindingsFilePath(cwd: string, agentName: string): string {
+	return path.join(cwd, ".forge-dispatch", "findings", `${agentName}.json`);
+}
+
+export function resetFindingsFile(filePath: string): void {
+	mkdirSync(path.dirname(filePath), { recursive: true });
+	rmSync(filePath, { force: true });
 }

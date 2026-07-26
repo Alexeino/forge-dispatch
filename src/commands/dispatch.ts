@@ -1,10 +1,12 @@
 import chalk from "chalk";
 import type { Command } from "commander";
 import prompts from "prompts";
-import { parseFindings } from "../lib/findings.js";
+import { loadFindingsFromFile } from "../lib/findings.js";
 import {
+	buildFindingsFilePath,
 	buildReviewFilePath,
 	ensureGitignored,
+	resetFindingsFile,
 	writeReviewFile,
 } from "../lib/reviewOutput.js";
 import {
@@ -74,11 +76,19 @@ function addInteractiveOption(command: Command): Command {
 	);
 }
 
+function withFindingsFileInstruction(
+	instruction: string,
+	findingsPath: string,
+): string {
+	return `${instruction}. After completing your review, use the Write tool to save your findings as JSON to exactly this path: ${findingsPath}`;
+}
+
 async function runAgentHeadless(
 	agentName: string,
 	instruction: string,
 	cwd: string,
 	branch: string | undefined,
+	allowWrite = false,
 ): Promise<AgentExecutionResult> {
 	console.log(
 		chalk.dim(
@@ -87,7 +97,12 @@ async function runAgentHeadless(
 	);
 
 	const execution = new AgentExecutionService();
-	const result = await execution.run({ agentName, instruction, cwd });
+	const result = await execution.run({
+		agentName,
+		instruction,
+		cwd,
+		allowWrite,
+	});
 
 	if (!result.ok) {
 		console.log(chalk.red(`✗ ${agentName} failed: ${result.message}`));
@@ -272,11 +287,19 @@ export function registerDispatchCommands(program: Command): void {
 
 		const authResult = await github.checkAuth(cwd);
 		if (!authResult.ok) {
-			console.log(
-				chalk.red(
-					"✗ gh CLI is not authenticated. Run `gh auth login`, then re-run `fd pr`.",
-				),
-			);
+			if (!authResult.installed) {
+				console.log(
+					chalk.red(
+						"✗ `gh` CLI not found on PATH. Install it from https://cli.github.com, then re-run `fd pr`.",
+					),
+				);
+			} else {
+				console.log(
+					chalk.red(
+						"✗ gh CLI is not authenticated. Run `gh auth login`, then re-run `fd pr`.",
+					),
+				);
+			}
 			process.exitCode = 1;
 			return;
 		}
@@ -333,27 +356,39 @@ export function registerDispatchCommands(program: Command): void {
 
 		let hadFailure = false;
 
-		const jobs: Array<{ agentName: string; instruction: string }> = [
-			{ agentName: "branch-code-reviewer", instruction: branchInstruction },
+		const jobs: Array<{
+			agentName: string;
+			instruction: string;
+			findingsPath: string;
+		}> = [
+			{
+				agentName: "branch-code-reviewer",
+				instruction: branchInstruction,
+				findingsPath: buildFindingsFilePath(cwd, "branch-code-reviewer"),
+			},
 			{
 				agentName: "branch-security-reviewer",
 				instruction: securityInstruction,
+				findingsPath: buildFindingsFilePath(cwd, "branch-security-reviewer"),
 			},
 		];
 
 		for (const job of jobs) {
+			resetFindingsFile(job.findingsPath);
+
 			const result = await runAgentHeadless(
 				job.agentName,
-				job.instruction,
+				withFindingsFileInstruction(job.instruction, job.findingsPath),
 				cwd,
 				branch,
+				true,
 			);
 			if (!result.ok) {
 				hadFailure = true;
 				continue;
 			}
 
-			const { findings, warnings } = parseFindings(result.resultText);
+			const { findings, warnings } = loadFindingsFromFile(job.findingsPath);
 			for (const warning of warnings) {
 				console.log(chalk.dim(`  ${job.agentName}: ${warning}`));
 			}
@@ -388,7 +423,7 @@ export function registerDispatchCommands(program: Command): void {
 			let skipped = 0;
 			let fellBack = 0;
 			for (const finding of findings) {
-				const markerKey = `${finding.path}:${finding.line}:${finding.body}`;
+				const markerKey = `${job.agentName}:${finding.path}:${finding.line}:${pr.headRefOid}`;
 				const alreadyPosted = await github.hasFindingMarker(
 					cwd,
 					owner,
@@ -408,6 +443,7 @@ export function registerDispatchCommands(program: Command): void {
 					pr.number,
 					pr.headRefOid,
 					finding,
+					markerKey,
 				);
 				if (inlineResult.ok) {
 					posted++;
@@ -420,6 +456,7 @@ export function registerDispatchCommands(program: Command): void {
 					repo,
 					pr.number,
 					finding,
+					markerKey,
 				);
 				if (fallbackResult.ok) {
 					fellBack++;

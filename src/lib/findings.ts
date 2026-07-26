@@ -1,3 +1,4 @@
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 export interface Finding {
@@ -13,7 +14,6 @@ export interface ParseFindingsResult {
 	warnings: string[];
 }
 
-const JSON_FENCE_RE = /```json\s*([\s\S]*?)```/g;
 const MAX_FINDINGS = 40;
 
 function isEscapingRepoRoot(relativePath: string): boolean {
@@ -24,24 +24,7 @@ function isEscapingRepoRoot(relativePath: string): boolean {
 	return normalized === ".." || normalized.startsWith(`..${path.sep}`);
 }
 
-function extractRawFindings(resultText: string): unknown[] | undefined {
-	const matches = [...resultText.matchAll(JSON_FENCE_RE)];
-	if (matches.length === 0) {
-		return undefined;
-	}
-
-	const lastMatch = matches[matches.length - 1];
-	if (!lastMatch) {
-		return undefined;
-	}
-
-	let parsed: unknown;
-	try {
-		parsed = JSON.parse(lastMatch[1] ?? "");
-	} catch {
-		return undefined;
-	}
-
+function extractRawFindings(parsed: unknown): unknown[] | undefined {
 	if (Array.isArray(parsed)) {
 		return parsed;
 	}
@@ -55,13 +38,24 @@ function extractRawFindings(resultText: string): unknown[] | undefined {
 	return undefined;
 }
 
-export function parseFindings(resultText: string): ParseFindingsResult {
-	const warnings: string[] = [];
-	const raw = extractRawFindings(resultText);
-	if (!raw) {
-		return { findings: [], warnings };
+function extractBody(candidate: Record<string, unknown>): unknown {
+	if (typeof candidate.body === "string") {
+		return candidate.body;
 	}
+	if (typeof candidate.message === "string") {
+		return candidate.message;
+	}
+	const title = typeof candidate.title === "string" ? candidate.title : "";
+	const description =
+		typeof candidate.description === "string" ? candidate.description : "";
+	if (title && description) {
+		return `**${title}**\n\n${description}`;
+	}
+	return description || title || undefined;
+}
 
+function validateFindings(raw: unknown[]): ParseFindingsResult {
+	const warnings: string[] = [];
 	const seen = new Set<string>();
 	const findings: Finding[] = [];
 
@@ -72,9 +66,10 @@ export function parseFindings(resultText: string): ParseFindingsResult {
 		}
 
 		const candidate = entry as Record<string, unknown>;
-		const candidatePath = candidate.path;
+		const candidatePath =
+			typeof candidate.path === "string" ? candidate.path : candidate.file;
 		const line = candidate.line;
-		const body = candidate.body;
+		const body = extractBody(candidate);
 
 		if (typeof candidatePath !== "string" || candidatePath.trim() === "") {
 			warnings.push("dropped a finding: missing/invalid path");
@@ -129,4 +124,32 @@ export function parseFindings(resultText: string): ParseFindingsResult {
 	}
 
 	return { findings, warnings };
+}
+
+export function loadFindingsFromFile(filePath: string): ParseFindingsResult {
+	if (!existsSync(filePath)) {
+		return { findings: [], warnings: [] };
+	}
+
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(readFileSync(filePath, "utf8"));
+	} catch {
+		return {
+			findings: [],
+			warnings: [`findings file at ${filePath} was not valid JSON`],
+		};
+	}
+
+	const raw = extractRawFindings(parsed);
+	if (!raw) {
+		return {
+			findings: [],
+			warnings: [
+				`findings file at ${filePath} did not contain a findings array`,
+			],
+		};
+	}
+
+	return validateFindings(raw);
 }

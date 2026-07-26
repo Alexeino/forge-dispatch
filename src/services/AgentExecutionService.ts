@@ -5,6 +5,7 @@ export interface AgentExecutionRequest {
 	agentName: string;
 	instruction: string;
 	cwd: string;
+	allowWrite?: boolean;
 }
 
 export type AgentExecutionResult =
@@ -40,19 +41,27 @@ export class AgentExecutionService {
 			request.instruction,
 		);
 
+		const args = [
+			"-p",
+			promptText,
+			"--output-format",
+			"json",
+			"--permission-mode",
+			"dontAsk",
+		];
+		if (request.allowWrite) {
+			// Scoped Write(<pattern>) rules aren't honored under --permission-mode
+			// dontAsk (neither via settings.json nor --allowedTools), only a bare
+			// unscoped "Write" grant works. Bash stays restricted to whatever the
+			// project's settings.json allows either way.
+			args.push("--allowedTools", "Write");
+		}
+
 		return new Promise((resolve) => {
-			const child = spawn(
-				"claude",
-				[
-					"-p",
-					promptText,
-					"--output-format",
-					"json",
-					"--permission-mode",
-					"dontAsk",
-				],
-				{ cwd: request.cwd, stdio: ["ignore", "pipe", "pipe"] },
-			);
+			const child = spawn("claude", args, {
+				cwd: request.cwd,
+				stdio: ["ignore", "pipe", "pipe"],
+			});
 
 			let stdout = "";
 			let stderr = "";

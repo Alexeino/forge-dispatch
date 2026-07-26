@@ -30,7 +30,7 @@ export class AgentDiscoveryService {
 
 		console.log(
 			chalk.yellow(
-				`agentforge subagents were not found in this project (${missing.join(", ")}). Run 'npx @alexeino/agentforge init' (agentforge >= 1.0.2) to scaffold them.`,
+				`agentforge subagents were not found in this project (${missing.join(", ")}). Run 'npx @alexeino/agentforge@latest init' (agentforge >= 1.0.2) to scaffold them.`,
 			),
 		);
 
@@ -39,7 +39,10 @@ export class AgentDiscoveryService {
 			name: "action",
 			message: "How would you like to proceed?",
 			choices: [
-				{ title: "Run 'npx @alexeino/agentforge init' now", value: "init" },
+				{
+					title: "Run 'npx @alexeino/agentforge@latest init' now",
+					value: "init",
+				},
 				{ title: "Cancel", value: "cancel" },
 			],
 		});
@@ -53,7 +56,7 @@ export class AgentDiscoveryService {
 
 	private runAgentforgeInit(cwd: string): Promise<boolean> {
 		return new Promise((resolve) => {
-			const child = spawn("npx", ["@alexeino/agentforge", "init"], {
+			const child = spawn("npx", ["@alexeino/agentforge@latest", "init"], {
 				cwd,
 				stdio: "inherit",
 				shell: true,
