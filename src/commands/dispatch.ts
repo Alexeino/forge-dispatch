@@ -1,6 +1,7 @@
 import chalk from "chalk";
 import type { Command } from "commander";
 import prompts from "prompts";
+import { formatFindingComment } from "../lib/findingFormat.js";
 import { loadFindingsFromFile } from "../lib/findings.js";
 import {
 	buildFindingsFilePath,
@@ -436,6 +437,8 @@ export function registerDispatchCommands(program: Command): void {
 					continue;
 				}
 
+				const commentBody = formatFindingComment(job.agentName, finding);
+
 				const inlineResult = await github.postInlineComment(
 					cwd,
 					owner,
@@ -443,6 +446,7 @@ export function registerDispatchCommands(program: Command): void {
 					pr.number,
 					pr.headRefOid,
 					finding,
+					commentBody,
 					markerKey,
 				);
 				if (inlineResult.ok) {
@@ -456,6 +460,7 @@ export function registerDispatchCommands(program: Command): void {
 					repo,
 					pr.number,
 					finding,
+					commentBody,
 					markerKey,
 				);
 				if (fallbackResult.ok) {

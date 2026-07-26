@@ -288,10 +288,11 @@ export class GitHubService {
 		prNumber: number,
 		commitId: string,
 		finding: Finding,
+		commentBody: string,
 		markerKey: string,
 	): Promise<{ ok: boolean; message: string }> {
 		const marker = commentMarker("finding", markerKey);
-		const fullBody = `${finding.body}\n\n${marker}`;
+		const fullBody = `${commentBody}\n\n${marker}`;
 
 		const args = [
 			"api",
@@ -329,6 +330,7 @@ export class GitHubService {
 		repo: string,
 		prNumber: number,
 		finding: Finding,
+		commentBody: string,
 		markerKey: string,
 	): Promise<{ ok: boolean; message: string }> {
 		return this.upsertGeneralComment(
@@ -337,7 +339,7 @@ export class GitHubService {
 			repo,
 			prNumber,
 			`fallback:${markerKey}`,
-			`**${finding.path}:${finding.line}** (${finding.severity})\n\n${finding.body}`,
+			`**${finding.path}:${finding.line}**\n\n${commentBody}`,
 		);
 	}
 }

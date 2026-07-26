@@ -6,6 +6,7 @@ export interface Finding {
 	line: number;
 	startLine?: number;
 	severity: string;
+	title?: string;
 	body: string;
 }
 
@@ -38,6 +39,12 @@ function extractRawFindings(parsed: unknown): unknown[] | undefined {
 	return undefined;
 }
 
+function extractTitle(candidate: Record<string, unknown>): string | undefined {
+	return typeof candidate.title === "string" && candidate.title.trim() !== ""
+		? candidate.title
+		: undefined;
+}
+
 function extractBody(candidate: Record<string, unknown>): unknown {
 	if (typeof candidate.body === "string") {
 		return candidate.body;
@@ -45,13 +52,12 @@ function extractBody(candidate: Record<string, unknown>): unknown {
 	if (typeof candidate.message === "string") {
 		return candidate.message;
 	}
-	const title = typeof candidate.title === "string" ? candidate.title : "";
-	const description =
-		typeof candidate.description === "string" ? candidate.description : "";
-	if (title && description) {
-		return `**${title}**\n\n${description}`;
+	if (typeof candidate.description === "string") {
+		return candidate.description;
 	}
-	return description || title || undefined;
+	// No dedicated description field — fall back to the title itself so a
+	// finding with only a title isn't dropped for lacking a body.
+	return extractTitle(candidate);
 }
 
 function validateFindings(raw: unknown[]): ParseFindingsResult {
@@ -113,7 +119,19 @@ function validateFindings(raw: unknown[]): ParseFindingsResult {
 		}
 		seen.add(dedupeKey);
 
-		findings.push({ path: candidatePath, line, startLine, severity, body });
+		const title = extractTitle(candidate);
+		// Only keep title as a separate heading if it's not identical to what
+		// extractBody fell back to using as the body itself.
+		const distinctTitle = title && title !== body ? title : undefined;
+
+		findings.push({
+			path: candidatePath,
+			line,
+			startLine,
+			severity,
+			title: distinctTitle,
+			body,
+		});
 	}
 
 	if (findings.length > MAX_FINDINGS) {
