@@ -1,84 +1,451 @@
 import chalk from "chalk";
 import type { Command } from "commander";
-import { AgentDiscoveryService } from "../services/AgentDiscoveryService.js";
+import prompts from "prompts";
+import { parseFindings } from "../lib/findings.js";
+import {
+	buildReviewFilePath,
+	ensureGitignored,
+	writeReviewFile,
+} from "../lib/reviewOutput.js";
+import {
+	AGENT_FILES,
+	AgentDiscoveryService,
+} from "../services/AgentDiscoveryService.js";
+import {
+	type AgentExecutionResult,
+	AgentExecutionService,
+} from "../services/AgentExecutionService.js";
 import { AgentLauncherService } from "../services/AgentLauncherService.js";
+import { GitHubService } from "../services/GitHubService.js";
 
 const CODE_REVIEWER_INSTRUCTION =
 	"review the current project for code quality, correctness, and maintainability issues";
 const SECURITY_REVIEWER_INSTRUCTION =
 	"review the current project for security vulnerabilities and threat exposure";
 
+interface ReviewOptions {
+	branch?: string;
+	base: string;
+	interactive?: boolean;
+}
+
+interface PrOptions {
+	base: string;
+	interactive?: boolean;
+}
+
+function codeReviewInstruction(
+	branch: string | undefined,
+	base: string,
+): string {
+	if (!branch) {
+		return CODE_REVIEWER_INSTRUCTION;
+	}
+	return `review ${branch} changes against ${base} for code quality, correctness, and maintainability issues`;
+}
+
+function securityReviewInstruction(
+	branch: string | undefined,
+	base: string,
+): string {
+	if (!branch) {
+		return SECURITY_REVIEWER_INSTRUCTION;
+	}
+	return `review ${branch} changes against ${base} for security vulnerabilities and threat exposure`;
+}
+
+function addBranchOptions(command: Command): Command {
+	return command
+		.option(
+			"-b, --branch <name>",
+			"review a specific branch's changes instead of the whole project",
+		)
+		.option(
+			"--base <name>",
+			"base branch to diff against when --branch is used",
+			"main",
+		);
+}
+
+function addInteractiveOption(command: Command): Command {
+	return command.option(
+		"--interactive",
+		"open a Claude Code chat tab instead of running headlessly",
+	);
+}
+
+async function runAgentHeadless(
+	agentName: string,
+	instruction: string,
+	cwd: string,
+	branch: string | undefined,
+): Promise<AgentExecutionResult> {
+	console.log(
+		chalk.dim(
+			`Running ${agentName} via the claude CLI (this may take a while)...`,
+		),
+	);
+
+	const execution = new AgentExecutionService();
+	const result = await execution.run({ agentName, instruction, cwd });
+
+	if (!result.ok) {
+		console.log(chalk.red(`✗ ${agentName} failed: ${result.message}`));
+		if (result.stderr) {
+			console.log(chalk.red(result.stderr));
+		}
+		return result;
+	}
+
+	ensureGitignored(cwd);
+	const filePath = buildReviewFilePath(cwd, agentName, branch);
+	writeReviewFile(filePath, result.resultText);
+
+	const costNote =
+		result.totalCostUsd !== undefined
+			? ` (cost: $${result.totalCostUsd.toFixed(4)})`
+			: "";
+	console.log(chalk.green(`✓ Findings written to ${filePath}${costNote}`));
+
+	return result;
+}
+
 export function registerDispatchCommands(program: Command): void {
-	program
-		.command("review")
-		.description(
-			"Open a Claude Code tab pre-filled to run the code-reviewer subagent",
-		)
-		.action(async () => {
-			const discovery = new AgentDiscoveryService();
-			const ok = await discovery.ensureAgentsExist(process.cwd());
-			if (!ok) {
-				return;
-			}
+	addInteractiveOption(
+		addBranchOptions(
+			program
+				.command("review")
+				.description(
+					"Run the code-reviewer subagent headlessly via the claude CLI and save findings to a markdown file",
+				),
+		),
+	).action(async (options: ReviewOptions) => {
+		const agentName = options.branch ? "branch-code-reviewer" : "code-reviewer";
+		const requiredFile = options.branch
+			? AGENT_FILES.branchCodeReviewer
+			: AGENT_FILES.codeReviewer;
+		const instruction = codeReviewInstruction(options.branch, options.base);
+		const cwd = process.cwd();
 
+		const discovery = new AgentDiscoveryService();
+		const ok = await discovery.ensureAgentsExist(cwd, [requiredFile]);
+		if (!ok) {
+			return;
+		}
+
+		if (options.interactive) {
 			const launcher = new AgentLauncherService();
-			await launcher.launch({
-				agentName: "code-reviewer",
-				instruction: CODE_REVIEWER_INSTRUCTION,
-			});
+			await launcher.launch({ agentName, instruction });
+			console.log(chalk.green(`✓ Opened ${agentName} in Claude Code.`));
+			return;
+		}
 
-			console.log(chalk.green("✓ Opened code-reviewer in Claude Code."));
-		});
+		const result = await runAgentHeadless(
+			agentName,
+			instruction,
+			cwd,
+			options.branch,
+		);
+		if (!result.ok) {
+			process.exitCode = 1;
+		}
+	});
 
-	program
-		.command("secure")
-		.description(
-			"Open a Claude Code tab pre-filled to run the security-reviewer subagent",
-		)
-		.action(async () => {
-			const discovery = new AgentDiscoveryService();
-			const ok = await discovery.ensureAgentsExist(process.cwd());
-			if (!ok) {
-				return;
-			}
+	addInteractiveOption(
+		addBranchOptions(
+			program
+				.command("secure")
+				.description(
+					"Run the security-reviewer subagent headlessly via the claude CLI and save findings to a markdown file",
+				),
+		),
+	).action(async (options: ReviewOptions) => {
+		const agentName = options.branch
+			? "branch-security-reviewer"
+			: "security-reviewer";
+		const requiredFile = options.branch
+			? AGENT_FILES.branchSecurityReviewer
+			: AGENT_FILES.securityReviewer;
+		const instruction = securityReviewInstruction(options.branch, options.base);
+		const cwd = process.cwd();
 
+		const discovery = new AgentDiscoveryService();
+		const ok = await discovery.ensureAgentsExist(cwd, [requiredFile]);
+		if (!ok) {
+			return;
+		}
+
+		if (options.interactive) {
 			const launcher = new AgentLauncherService();
-			await launcher.launch({
-				agentName: "security-reviewer",
-				instruction: SECURITY_REVIEWER_INSTRUCTION,
-			});
+			await launcher.launch({ agentName, instruction });
+			console.log(chalk.green(`✓ Opened ${agentName} in Claude Code.`));
+			return;
+		}
 
-			console.log(chalk.green("✓ Opened security-reviewer in Claude Code."));
-		});
+		const result = await runAgentHeadless(
+			agentName,
+			instruction,
+			cwd,
+			options.branch,
+		);
+		if (!result.ok) {
+			process.exitCode = 1;
+		}
+	});
 
-	program
-		.command("pr")
-		.description(
-			"Open Claude Code tabs for both the code-reviewer and security-reviewer subagents",
-		)
-		.action(async () => {
-			const discovery = new AgentDiscoveryService();
-			const ok = await discovery.ensureAgentsExist(process.cwd());
-			if (!ok) {
-				return;
-			}
+	addInteractiveOption(
+		program
+			.command("pr")
+			.description(
+				"Push the current branch, create/update a PR, and post code-reviewer + security-reviewer findings as GitHub comments",
+			)
+			.option(
+				"--base <name>",
+				"base branch to diff against and open the PR against",
+				"main",
+			),
+	).action(async (options: PrOptions) => {
+		const cwd = process.cwd();
+		const requiredFiles = [
+			AGENT_FILES.branchCodeReviewer,
+			AGENT_FILES.branchSecurityReviewer,
+		];
 
+		const discovery = new AgentDiscoveryService();
+		const filesOk = await discovery.ensureAgentsExist(cwd, requiredFiles);
+		if (!filesOk) {
+			return;
+		}
+
+		const github = new GitHubService();
+
+		const branchResult = await github.getCurrentBranch(cwd);
+		if (!branchResult.ok) {
+			console.log(
+				chalk.red(
+					`✗ Could not determine the current branch: ${branchResult.message}`,
+				),
+			);
+			process.exitCode = 1;
+			return;
+		}
+		const branch = branchResult.branch;
+
+		if (branch === "HEAD") {
+			console.log(
+				chalk.red(
+					"✗ You're in a detached HEAD state. Check out a branch first.",
+				),
+			);
+			process.exitCode = 1;
+			return;
+		}
+		if (branch === options.base) {
+			console.log(
+				chalk.red(
+					`✗ Currently on '${branch}', same as --base. Check out a feature branch first.`,
+				),
+			);
+			process.exitCode = 1;
+			return;
+		}
+
+		const branchInstruction = codeReviewInstruction(branch, options.base);
+		const securityInstruction = securityReviewInstruction(branch, options.base);
+
+		if (options.interactive) {
 			const launcher = new AgentLauncherService();
 			await launcher.launchMany([
+				{ agentName: "branch-code-reviewer", instruction: branchInstruction },
 				{
-					agentName: "code-reviewer",
-					instruction: CODE_REVIEWER_INSTRUCTION,
-				},
-				{
-					agentName: "security-reviewer",
-					instruction: SECURITY_REVIEWER_INSTRUCTION,
+					agentName: "branch-security-reviewer",
+					instruction: securityInstruction,
 				},
 			]);
+			console.log(
+				chalk.green(
+					"✓ Opened branch-code-reviewer and branch-security-reviewer in Claude Code.",
+				),
+			);
+			return;
+		}
+
+		const authResult = await github.checkAuth(cwd);
+		if (!authResult.ok) {
+			console.log(
+				chalk.red(
+					"✗ gh CLI is not authenticated. Run `gh auth login`, then re-run `fd pr`.",
+				),
+			);
+			process.exitCode = 1;
+			return;
+		}
+
+		const response = await prompts({
+			type: "confirm",
+			name: "proceed",
+			message: `This will push '${branch}' to origin and create/update a PR against '${options.base}'. Continue?`,
+			initial: false,
+		});
+		if (!response.proceed) {
+			console.log(chalk.dim("Aborted."));
+			return;
+		}
+
+		console.log(chalk.dim(`Pushing ${branch}...`));
+		const pushResult = await github.push(cwd);
+		if (!pushResult.ok) {
+			console.log(chalk.red(`✗ Push failed: ${pushResult.message}`));
+			process.exitCode = 1;
+			return;
+		}
+
+		const pr = await github.findOrCreatePr(cwd, branch, options.base);
+		if (!pr.ok) {
+			console.log(
+				chalk.red(`✗ Branch pushed, but PR creation failed: ${pr.message}`),
+			);
+			console.log(
+				chalk.dim("You can run `gh pr create` manually, or re-run `fd pr`."),
+			);
+			process.exitCode = 1;
+			return;
+		}
+
+		console.log(chalk.green(`✓ PR #${pr.number}: ${pr.url}`));
+
+		const repoResult = await github.getRepoNameWithOwner(cwd);
+		if (!repoResult.ok) {
+			console.log(
+				chalk.red(
+					`✗ Could not determine repo owner/name: ${repoResult.message}`,
+				),
+			);
+			process.exitCode = 1;
+			return;
+		}
+		const [owner, repo] = repoResult.value.split("/");
+		if (!owner || !repo) {
+			console.log(chalk.red(`✗ Unexpected repo format: ${repoResult.value}`));
+			process.exitCode = 1;
+			return;
+		}
+
+		let hadFailure = false;
+
+		const jobs: Array<{ agentName: string; instruction: string }> = [
+			{ agentName: "branch-code-reviewer", instruction: branchInstruction },
+			{
+				agentName: "branch-security-reviewer",
+				instruction: securityInstruction,
+			},
+		];
+
+		for (const job of jobs) {
+			const result = await runAgentHeadless(
+				job.agentName,
+				job.instruction,
+				cwd,
+				branch,
+			);
+			if (!result.ok) {
+				hadFailure = true;
+				continue;
+			}
+
+			const { findings, warnings } = parseFindings(result.resultText);
+			for (const warning of warnings) {
+				console.log(chalk.dim(`  ${job.agentName}: ${warning}`));
+			}
+
+			if (findings.length === 0) {
+				const commentResult = await github.upsertGeneralComment(
+					cwd,
+					owner,
+					repo,
+					pr.number,
+					job.agentName,
+					`**${job.agentName}**\n\n${result.resultText}`,
+				);
+				if (commentResult.ok) {
+					console.log(
+						chalk.green(
+							`✓ ${job.agentName}: posted findings as a general PR comment (no structured findings detected).`,
+						),
+					);
+				} else {
+					hadFailure = true;
+					console.log(
+						chalk.red(
+							`✗ ${job.agentName}: failed to post comment: ${commentResult.message}`,
+						),
+					);
+				}
+				continue;
+			}
+
+			let posted = 0;
+			let skipped = 0;
+			let fellBack = 0;
+			for (const finding of findings) {
+				const markerKey = `${finding.path}:${finding.line}:${finding.body}`;
+				const alreadyPosted = await github.hasFindingMarker(
+					cwd,
+					owner,
+					repo,
+					pr.number,
+					markerKey,
+				);
+				if (alreadyPosted) {
+					skipped++;
+					continue;
+				}
+
+				const inlineResult = await github.postInlineComment(
+					cwd,
+					owner,
+					repo,
+					pr.number,
+					pr.headRefOid,
+					finding,
+				);
+				if (inlineResult.ok) {
+					posted++;
+					continue;
+				}
+
+				const fallbackResult = await github.postFallbackComment(
+					cwd,
+					owner,
+					repo,
+					pr.number,
+					finding,
+				);
+				if (fallbackResult.ok) {
+					fellBack++;
+				} else {
+					hadFailure = true;
+					console.log(
+						chalk.red(
+							`✗ ${job.agentName}: failed to post finding for ${finding.path}:${finding.line}`,
+						),
+					);
+				}
+			}
 
 			console.log(
 				chalk.green(
-					"✓ Opened code-reviewer and security-reviewer in Claude Code.",
+					`✓ ${job.agentName}: posted ${posted} inline comment(s)${
+						fellBack ? `, ${fellBack} as fallback general comments` : ""
+					}${skipped ? `, ${skipped} already posted` : ""}.`,
 				),
 			);
-		});
+		}
+
+		console.log(chalk.dim(`\nPR: ${pr.url}`));
+
+		if (hadFailure) {
+			process.exitCode = 1;
+		}
+	});
 }

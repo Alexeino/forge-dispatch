@@ -1,5 +1,6 @@
 import { exec } from "node:child_process";
 import os from "node:os";
+import { buildAgentPromptText } from "../lib/agentPrompt.js";
 
 export interface AgentPrompt {
 	agentName: string;
@@ -7,10 +8,6 @@ export interface AgentPrompt {
 }
 
 export class AgentLauncherService {
-	private buildPromptText(prompt: AgentPrompt): string {
-		return `Use the ${prompt.agentName} subagent to ${prompt.instruction}`;
-	}
-
 	private openUri(uri: string): Promise<void> {
 		return new Promise((resolve, reject) => {
 			const platform = os.platform();
@@ -32,7 +29,7 @@ export class AgentLauncherService {
 	}
 
 	async launch(prompt: AgentPrompt): Promise<void> {
-		const text = this.buildPromptText(prompt);
+		const text = buildAgentPromptText(prompt.agentName, prompt.instruction);
 		const uri = `vscode://anthropic.claude-code/open?prompt=${encodeURIComponent(text)}`;
 		await this.openUri(uri);
 	}

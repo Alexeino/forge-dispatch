@@ -4,14 +4,23 @@ import path from "node:path";
 import chalk from "chalk";
 import prompts from "prompts";
 
-const REQUIRED_AGENT_FILES = [
-	path.join(".claude", "agents", "code-reviewer.md"),
-	path.join(".claude", "agents", "security-reviewer.md"),
-];
+export const AGENT_FILES = {
+	codeReviewer: path.join(".claude", "agents", "code-reviewer.md"),
+	securityReviewer: path.join(".claude", "agents", "security-reviewer.md"),
+	branchCodeReviewer: path.join(".claude", "agents", "branch-code-reviewer.md"),
+	branchSecurityReviewer: path.join(
+		".claude",
+		"agents",
+		"branch-security-reviewer.md",
+	),
+};
 
 export class AgentDiscoveryService {
-	async ensureAgentsExist(cwd: string): Promise<boolean> {
-		const missing = REQUIRED_AGENT_FILES.filter(
+	async ensureAgentsExist(
+		cwd: string,
+		requiredFiles: string[],
+	): Promise<boolean> {
+		const missing = requiredFiles.filter(
 			(relativePath) => !existsSync(path.join(cwd, relativePath)),
 		);
 
@@ -21,7 +30,7 @@ export class AgentDiscoveryService {
 
 		console.log(
 			chalk.yellow(
-				"agentforge subagents were not found in this project (.claude/agents/code-reviewer.md, .claude/agents/security-reviewer.md).",
+				`agentforge subagents were not found in this project (${missing.join(", ")}). Run 'npx @alexeino/agentforge init' (agentforge >= 1.0.2) to scaffold them.`,
 			),
 		);
 

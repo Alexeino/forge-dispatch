@@ -1,7 +1,7 @@
 {
 	"name": "forge-dispatch",
-	"version": "0.1.0",
-	"description": "Launch agentforge's Claude Code subagents directly in the Claude Code VS Code extension's chat panel.",
+	"version": "0.4.0",
+	"description": "Run agentforge's Claude Code subagents headlessly, push branches, and post review findings as GitHub PR comments — or launch them in the Claude Code VS Code extension's chat panel.",
 	"type": "module",
 	"bin": {
 		"fd": "dist/cli.js"
