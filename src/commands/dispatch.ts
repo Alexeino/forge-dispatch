@@ -1,8 +1,12 @@
+import { existsSync } from "node:fs";
 import chalk from "chalk";
 import type { Command } from "commander";
 import prompts from "prompts";
 import { formatFindingComment } from "../lib/findingFormat.js";
-import { loadFindingsFromFile } from "../lib/findings.js";
+import {
+	type ParseFindingsResult,
+	loadFindingsFromFile,
+} from "../lib/findings.js";
 import {
 	buildFindingsFilePath,
 	buildReviewFilePath,
@@ -77,11 +81,57 @@ function addInteractiveOption(command: Command): Command {
 	);
 }
 
+const FINDINGS_SCHEMA =
+	'{"findings":[{"path":"relative/file/path","line":42,"start_line":null,"severity":"high|medium|low|nit","body":"explanation and suggested fix"}]}';
+
 function withFindingsFileInstruction(
 	instruction: string,
 	findingsPath: string,
 ): string {
-	return `${instruction}. After completing your review, use the Write tool to save your findings as JSON to exactly this path: ${findingsPath}`;
+	return `${instruction}. After completing your review, use the Write tool to save your findings as JSON to exactly this path: ${findingsPath}
+
+The JSON must match this exact schema:
+${FINDINGS_SCHEMA}
+
+- "path" is relative to the repo root.
+- "line" is a line number on the new side of the diff, inside a diff hunk.
+- "start_line" is null or less than "line".
+- "severity" is exactly one of the listed values.
+- If there are no findings, write {"findings":[]}.
+
+When delegating to the subagent, pass it the output path, this schema and these rules verbatim. Do not rename, add or remove fields.`;
+}
+
+/**
+ * Prints any warnings from loading a findings file. When there is nothing to
+ * post inline, returns the reason why.
+ */
+export function reportFindingsStatus(
+	agentName: string,
+	findingsPath: string,
+	{ findings, warnings }: ParseFindingsResult,
+): string | undefined {
+	if (findings.length === 0 && warnings.length > 0) {
+		console.log(
+			chalk.yellow.bold(
+				`⚠ ${agentName}: findings were written but none were usable, so no inline comments will be posted:`,
+			),
+		);
+		for (const warning of warnings) {
+			console.log(chalk.yellow(`  - ${warning}`));
+		}
+		return "findings file was unusable";
+	}
+
+	for (const warning of warnings) {
+		console.log(chalk.dim(`  ${agentName}: ${warning}`));
+	}
+	if (findings.length > 0) {
+		return undefined;
+	}
+	return existsSync(findingsPath)
+		? "reviewer reported no findings"
+		: "no findings file was written";
 }
 
 async function runAgentHeadless(
@@ -389,10 +439,13 @@ export function registerDispatchCommands(program: Command): void {
 				continue;
 			}
 
-			const { findings, warnings } = loadFindingsFromFile(job.findingsPath);
-			for (const warning of warnings) {
-				console.log(chalk.dim(`  ${job.agentName}: ${warning}`));
-			}
+			const parsed = loadFindingsFromFile(job.findingsPath);
+			const { findings } = parsed;
+			const noFindingsReason = reportFindingsStatus(
+				job.agentName,
+				job.findingsPath,
+				parsed,
+			);
 
 			if (findings.length === 0) {
 				const commentResult = await github.upsertGeneralComment(
@@ -406,7 +459,7 @@ export function registerDispatchCommands(program: Command): void {
 				if (commentResult.ok) {
 					console.log(
 						chalk.green(
-							`✓ ${job.agentName}: posted findings as a general PR comment (no structured findings detected).`,
+							`✓ ${job.agentName}: posted the review as a general PR comment (${noFindingsReason}).`,
 						),
 					);
 				} else {
