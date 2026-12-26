@@ -45,18 +45,46 @@ function extractTitle(candidate: Record<string, unknown>): string | undefined {
 		: undefined;
 }
 
-function extractBody(candidate: Record<string, unknown>): unknown {
-	if (typeof candidate.body === "string") {
-		return candidate.body;
+function firstNonBlank(
+	candidate: Record<string, unknown>,
+	keys: string[],
+): string | undefined {
+	for (const key of keys) {
+		const value = candidate[key];
+		if (typeof value === "string" && value.trim() !== "") {
+			return value;
+		}
 	}
-	if (typeof candidate.message === "string") {
-		return candidate.message;
+	return undefined;
+}
+
+function extractBody(candidate: Record<string, unknown>): string | undefined {
+	const body = firstNonBlank(candidate, ["body", "message", "description"]);
+	if (body) {
+		return body;
 	}
-	if (typeof candidate.description === "string") {
-		return candidate.description;
+
+	// Reviewers sometimes split the explanation across several fields instead
+	// of writing a single body — stitch those back together.
+	const summary = firstNonBlank(candidate, ["summary"]);
+	const scenario = firstNonBlank(candidate, ["failure_scenario"]);
+	const suggestion = firstNonBlank(candidate, ["suggestion", "recommendation"]);
+	const parts: string[] = [];
+	if (summary) {
+		parts.push(summary);
 	}
-	// No dedicated description field — fall back to the title itself so a
-	// finding with only a title isn't dropped for lacking a body.
+	if (scenario) {
+		parts.push(`**Failure scenario:** ${scenario}`);
+	}
+	if (suggestion) {
+		parts.push(`**Suggestion:** ${suggestion}`);
+	}
+	if (parts.length > 0) {
+		return parts.join("\n\n");
+	}
+
+	// Nothing else to show — fall back to the title itself so a finding with
+	// only a title isn't dropped for lacking a body.
 	return extractTitle(candidate);
 }
 
@@ -91,7 +119,7 @@ function validateFindings(raw: unknown[]): ParseFindingsResult {
 			warnings.push(`dropped a finding: invalid line for ${candidatePath}`);
 			continue;
 		}
-		if (typeof body !== "string" || body.trim() === "") {
+		if (!body) {
 			warnings.push(
 				`dropped a finding: missing/invalid body for ${candidatePath}`,
 			);
